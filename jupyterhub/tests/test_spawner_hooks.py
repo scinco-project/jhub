@@ -123,7 +123,7 @@ def test_user_has_no_configs(load_modules, fake_spawner):
     with patch.object(spawner_hooks, "get_tenant_configs", return_value=NEW_CONFIGS) as get_configs:
         spawner_hooks.hook(spawner)
 
-    get_configs.assert_called_once_with(restricted=False)
+    get_configs.assert_called_once_with(restricted=False, username="testuser")
     assert spawner.configs == NEW_CONFIGS
 
 
@@ -135,7 +135,7 @@ def test_restricted_user_has_no_configs(load_modules, fake_spawner):
     with patch.object(spawner_hooks, "get_tenant_configs", return_value=NEW_CONFIGS) as get_configs:
         spawner_hooks.hook(spawner)
 
-    get_configs.assert_called_once_with(restricted=True)
+    get_configs.assert_called_once_with(restricted=True, username="testuser")
     assert spawner.configs == NEW_CONFIGS
 
 
