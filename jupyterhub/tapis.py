@@ -42,9 +42,10 @@ class TapisCallbackHandler(OAuthCallbackHandler):
     async def get(self, *args, **kwargs):
         self.log.info("[callback] Browser returned from Tapis to hub: starting login")
         start = time.monotonic()
-        await super().get(*args, **kwargs)
+        result = await super().get(*args, **kwargs)
         username = getattr(self, "username", "unknown")
         self.log.info(f"[callback] Login finished for user {username}: redirecting browser on to hub page, {elapsed_ms(start)}ms after callback started")
+        return result
 
 
 class TapisOAuthenticator(OAuthenticator):
