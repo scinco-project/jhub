@@ -18,8 +18,8 @@ from tornado.httpclient import HTTPRequest, AsyncHTTPClient
 from tornado.httputil import url_concat
 from traitlets import Set
 
-from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir
-from .oauth2 import OAuthLoginHandler, OAuthenticator
+from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir, elapsed_ms
+from .oauth2 import OAuthCallbackHandler, OAuthLoginHandler, OAuthenticator
 
 CONFIGS = get_tenant_configs()
 
@@ -30,12 +30,27 @@ class TapisMixin(OAuth2Mixin):
 
 
 class TapisLoginHandler(OAuthLoginHandler, TapisMixin):
-    pass
+    def get(self, *args, **kwargs):
+        self.log.info("[login] Sign-in clicked on hub: sending browser to Tapis auth")
+        start = time.monotonic()
+        result = super().get(*args, **kwargs)
+        self.log.info(f"[login] Redirect to Tapis authorize page set in {elapsed_ms(start)}ms")
+        return result
+
+
+class TapisCallbackHandler(OAuthCallbackHandler):
+    async def get(self, *args, **kwargs):
+        self.log.info("[callback] Browser returned from Tapis to hub: starting login")
+        start = time.monotonic()
+        await super().get(*args, **kwargs)
+        username = getattr(self, "username", "unknown")
+        self.log.info(f"[callback] Login finished for user {username}: redirecting browser on to hub page, {elapsed_ms(start)}ms after callback started")
 
 
 class TapisOAuthenticator(OAuthenticator):
     login_service = CONFIGS.get("tapis_login_button_text")
     login_handler = TapisLoginHandler
+    callback_handler = TapisCallbackHandler
 
     team_whitelist = Set(
         config=True,
@@ -82,7 +97,10 @@ class TapisOAuthenticator(OAuthenticator):
             body=json.dumps(params),
             headers=headers,
         )
+        self.log.info("Calling Tapis oauth2 token exchange")
+        start = time.monotonic()
         resp = yield http_client.fetch(req)
+        self.log.info(f"Tapis oauth2 token exchange returned in {elapsed_ms(start)}ms")
 
         resp_json = json.loads(resp.body)
         access_token = resp_json["result"]["access_token"]["access_token"]
@@ -92,6 +110,8 @@ class TapisOAuthenticator(OAuthenticator):
         data = jwt.decode(access_token, options={"verify_signature": False})
         username = data["tapis/username"].lower()
         created_at = time.time()
+        self.log.info(f"Token exchange completed for user={username}")
+        handler.username = username
 
         self.ensure_token_dir(username)
         self.save_token(
@@ -179,15 +199,21 @@ class TapisOAuthenticator(OAuthenticator):
         )
 
         try:  # delete any current configmaps to ensure no stale tokens
+            self.log.info(f"Calling Kubernetes delete configmap {configmap_name} for user {username}")
+            start = time.monotonic()
             api_response = api_instance.delete_namespaced_config_map(
                 configmap_name, namespace
             )
-            print(str(api_response))
+            self.log.info(f"Kubernetes delete configmap returned for user {username} in {elapsed_ms(start)}ms")
+            self.log.info(str(api_response))
         except Exception as e:
-            print(f"Exception when calling CoreV1Api->delete_namespaced_config_map: {e}\n")
+            self.log.info(f"Exception when calling CoreV1Api->delete_namespaced_config_map: {e}\n")
 
         try:
+            self.log.info(f"Calling Kubernetes create configmap {configmap_name} for user {username}")
+            start = time.monotonic()
             api_response = api_instance.create_namespaced_config_map(namespace, body)
+            self.log.info(f"Kubernetes create configmap returned for user {username} in {elapsed_ms(start)}ms")
             self.log.info(str(api_response))
         except Exception as e:
             self.log.info(f"Exception when calling CoreV1Api->create_namespaced_config_map: {e}\n")
