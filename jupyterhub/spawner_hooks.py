@@ -22,6 +22,7 @@ from .common import (
     get_tenant_configs,
     get_user_configs,
     jupyter_home,
+    parse_bool,
     refresh_access_token,
     safe_string,
     save_token,
@@ -350,8 +351,10 @@ def get_tapis_access_data(spawner: Any) -> None:
     try:
         spawner.access_token = data[0]["token"]
         decoded_data = {}
+        # An expired token will fail, so we have to decode unverified
+        # Also, nothing here is trusted, so unverified decodes are okay
         try:
-            decoded_data = key_decode.decode_token(data[0]["token"])
+            decoded_data = key_decode.decode_unverified(data[0]["token"])
         except Exception as e:
             spawner.log.error(f"Error decoding access token: {e}")
 
@@ -363,7 +366,6 @@ def get_tapis_access_data(spawner: Any) -> None:
             refresh_data = refresh_access_token(
                 data[0]["refresh_token"], spawner.user.name
             )
-            spawner.log.info(f"Data retrieved from refreshing: {refresh_data}")
 
         if refresh_data:
             spawner.log.info(
@@ -379,19 +381,28 @@ def get_tapis_access_data(spawner: Any) -> None:
             )
             spawner.access_token = refresh_data["access_token"]
             spawner.refresh_token = refresh_data["refresh_token"]
+            try:
+                decoded_data = key_decode.decode_unverified(spawner.access_token)
+            except Exception as e:
+                spawner.log.error(f"Error decoding refreshed access token: {e}")
+                decoded_data = {}
         else:
             spawner.refresh_token = data[0]["refresh_token"]
 
         spawner.url = data[0]["api_server"]
 
+        try:
+            refresh_claims = key_decode.decode_unverified(spawner.refresh_token)
+        except Exception as e:
+            spawner.log.error(f"Error decoding refresh token: {e}")
+            refresh_claims = {}
         spawner.log.info(
-            f"access token: {spawner.access_token}, refresh token: {spawner.refresh_token}, url: {spawner.url}"
+            f"access token jti: {decoded_data.get('jti', '')}, "
+            f"refresh token jti: {refresh_claims.get('jti', '')}, url: {spawner.url}"
         )
 
-    except (TypeError, KeyError):
-        spawner.log.warning(
-            f"token file did not have an access token and/or an api_server. data: {data}"
-        )
+    except Exception as e:
+        spawner.log.warning(f"errow with token file: {token_file}: {e}")
         return None
 
 
@@ -547,7 +558,7 @@ def get_mounts(spawner: Any) -> None:
                 r"([^a-z0-9-\s]+?)", "", item["mountPath"].split("/")[-1].lower()
             )
 
-            vol = {"path": path, "readOnly": eval(item["readOnly"])}
+            vol = {"path": path, "readOnly": parse_bool(item["readOnly"])}
             if item["type"] == "nfs":
                 vol["server"] = item["server"]
 

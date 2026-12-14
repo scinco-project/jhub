@@ -4,6 +4,7 @@ import os
 import string
 import sys
 import time
+from typing import Any
 
 import requests
 from tapipy.tapis import Tapis
@@ -136,9 +137,10 @@ def refresh_access_token(refresh_token: str, username: str) -> dict | None:
             "refresh_token": refresh_token,
         }
         res = requests.put(f"{tapis_base_url}/v3/tokens", json=data)
-        logger.debug(f"Token refresh response: {res}")
         resp_data = res.json()
-        logger.debug(f"Token refresh data: {resp_data}")
+        logger.debug(
+            f"Token refresh response: {res.status_code}, {resp_data.get('status')}"
+        )
         new_access_token = resp_data["result"]["access_token"]["access_token"]
         refresh_token = resp_data["result"]["refresh_token"]["refresh_token"]
 
@@ -190,7 +192,7 @@ def save_token(
                 "api_key": configs.get("tapis_client_id"),
                 "api_secret": configs.get("tapis_client_secret"),
                 "api_server": configs_base_url,
-                "verify": oauth_validate_cert,
+                "verify": parse_bool(oauth_validate_cert),
             }
         ]
         with open(os.path.join(get_user_token_dir(username), ".tapipy"), "w") as f:
@@ -217,6 +219,17 @@ def save_token(
 
 
 # String utilities
+
+def parse_bool(value: Any) -> bool | None:
+    """Parse a config boolean."""
+    try:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            return value.strip().lower() == "true"
+    except Exception:
+        raise Exception(f"Exception parsing value: {value}")
+
 
 def safe_string(to_escape: str, safe: set[str] = set(), escape_char: str = "-") -> str:
     """Escape a string so that it only contains characters in a safe set.
