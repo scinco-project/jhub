@@ -59,13 +59,20 @@ retry_wait = int(os.environ.get("RETRY_WAIT", 1))
 projects_url = os.environ.get("PROJECTS_URL", "https://designsafe-ci.org")
 
 
+def elapsed_ms(start: float) -> int:
+    return int((time.monotonic() - start) * 1000)
+
+
 # Calls to the meta service to get configs related to the JupyterHub instance
 # We also look for user specific configs (ie: if the user is in a group)
 
-def get_metadata(t: Tapis, q: dict) -> dict | None:
+def get_metadata(t: Tapis, q: dict, username: str | None = None) -> dict | None:
     try:
+        logger.info(f"Calling Tapis Meta listDocuments for user {username}")
+        start = time.monotonic()
         # no static type info exists for tapipy, ignoring
         response = json.loads(t.meta.listDocuments(db=database, collection=collection, filter=json.dumps(q)))  # pyright: ignore[reportAttributeAccessIssue]
+        logger.info(f"Tapis Meta listDocuments returned for user {username} in {elapsed_ms(start)}ms")
     except Exception as e:
         logger.error(f"Unable to get metadata, error: {e}")
         return None
@@ -99,11 +106,11 @@ def _log_retry(retry_state: RetryCallState) -> None:
     retry_error_callback=_return_none,
     before_sleep=_log_retry,
 )
-def get_tenant_configs(restricted: bool = False) -> dict:
+def get_tenant_configs(restricted: bool = False, username: str | None = None) -> dict:
     """Retrive tenant config from metadata"""
     t = Tapis(base_url=meta_base_url, jwt=tapis_service_token)
     q = {"name": get_config_metadata_name(restricted)}
-    metadata = get_metadata(t, q)
+    metadata = get_metadata(t, q, username)
     if not metadata:
         return {}
     logger.debug(f"Loaded tenant config: {metadata}")
@@ -121,7 +128,7 @@ def get_user_configs(username: str) -> dict | None:
     """Retrieve any groups user belongs to"""
     t = Tapis(base_url=meta_base_url, jwt=tapis_service_token)
     q = {"value.user": username, "value.tenant": TENANT, "value.instance": INSTANCE}
-    metadata = get_metadata(t, q)
+    metadata = get_metadata(t, q, username)
     logger.debug(f"Loaded user configs: {metadata}")
     return metadata
 
@@ -135,7 +142,10 @@ def refresh_access_token(refresh_token: str, username: str) -> dict | None:
         data = {
             "refresh_token": refresh_token,
         }
+        logger.info(f"Calling Tapis token refresh for user {username}")
+        start = time.monotonic()
         res = requests.put(f"{tapis_base_url}/v3/tokens", json=data)
+        logger.info(f"Tapis token refresh returned for user {username} in {elapsed_ms(start)}ms")
         logger.debug(f"Token refresh response: {res}")
         resp_data = res.json()
         logger.debug(f"Token refresh data: {resp_data}")
@@ -169,7 +179,7 @@ def save_token(
     expires_at: str
 ) -> None:
     try:
-        configs = get_tenant_configs()
+        configs = get_tenant_configs(username=username)
 
         if not configs:
             raise ValueError("Missing tenant configs")

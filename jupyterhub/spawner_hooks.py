@@ -18,6 +18,7 @@ from .common import (
     RESTRICTED_ID,
     RESTRICTED_LABEL,
     TENANT,
+    elapsed_ms,
     get_tenant_configs,
     get_user_configs,
     jupyter_home,
@@ -113,6 +114,9 @@ def search_ldap(spawner: Any, base: str, filter: str, attributes: list[str] | No
     try:
         tls = Tls(sni="ldap.tacc.utexas.edu", ciphers="DEFAULT@SECLEVEL=1")
         server = Server("ldaps://ldap.tacc.utexas.edu:636", tls=tls, use_ssl=True)
+        username = spawner.user.name
+        spawner.log.info(f"Calling LDAP bind for user {username}")
+        start = time.monotonic()
         conn = Connection(
             server,
             "uid=ldapbind,ou=People,dc=tacc,dc=utexas,dc=edu",
@@ -121,11 +125,14 @@ def search_ldap(spawner: Any, base: str, filter: str, attributes: list[str] | No
             use_referral_cache=False,
             auto_bind=True,
         )
+        spawner.log.info(f"LDAP bind returned for user {username} in {elapsed_ms(start)}ms, calling LDAP search")
+        start = time.monotonic()
         _, _, response, _ = conn.search(
             search_base=base,
             search_filter=filter,
             attributes=attributes,
         )
+        spawner.log.info(f"LDAP search returned for user {username} in {elapsed_ms(start)}ms")
     except Exception as e:
         spawner.log.error(f"Error searching ldap. rsp: {e}")
     return response
@@ -232,7 +239,7 @@ def apply_restricted_allocation(spawner: Any) -> None:
     spawner.log.info(f"Restricted? {restricted}")
 
     if restricted:
-        spawner.configs = get_tenant_configs(restricted)
+        spawner.configs = get_tenant_configs(restricted, username=spawner.user.name)
         spawner.log.info(f"spawner configs: {spawner.configs}")
         spawner.user_configs = get_user_configs(spawner.user.name) or []
         spawner.log.info(f"spawner user configs: {spawner.user_configs}")
@@ -247,7 +254,7 @@ def apply_training_uid_gid(spawner: Any) -> None:
 def get_tenant_configs_for_user(spawner: Any) -> dict:
     """TACC-only: fetch tenant configs, respecting the restricted-allocation
     override. Other deployments always get the unrestricted configs."""
-    return get_tenant_configs(restricted=is_user_restricted(spawner))
+    return get_tenant_configs(restricted=is_user_restricted(spawner), username=spawner.user.name)
 
 
 async def get_notebook_options(spawner: Any) -> str | None:
@@ -570,7 +577,10 @@ def get_ds_projects(spawner: Any) -> None:
 
     try:
         headers = {"x-tapis-token": spawner.access_token}
+        spawner.log.info(f"Calling DesignSafe projects API for user {spawner.user.name}")
+        start = time.monotonic()
         rsp = requests.get(f"{projects_url}/api/projects/v2", headers=headers)
+        spawner.log.info(f"DesignSafe projects API returned for user {spawner.user.name} in {elapsed_ms(start)}ms")
         data = rsp.json()
         projects = data.get("result")
         spawner.log.info(f"service returned projects: {projects}")
@@ -627,7 +637,9 @@ def get_licenses(spawner: Any) -> None:
         url = f"{projects_url}/api/licenses/{license_type}/?username={spawner.user.name}"
         spawner.log.info(f"Fetching {license_type} license from {url}")
         try:
+            start = time.monotonic()
             rsp = requests.get(url, headers=headers)
+            spawner.log.info(f"DesignSafe {license_type} license API returned for user {spawner.user.name} in {elapsed_ms(start)}ms")
             data = rsp.json()
             spawner.log.info(f"{license_type} license data: {data}")
             spawner.environment[env_key] = data["license"]
