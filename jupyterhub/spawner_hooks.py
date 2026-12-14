@@ -5,6 +5,7 @@ import re
 import time
 from typing import Any
 
+import key_decode
 import certifi
 import humanfriendly
 import jwt
@@ -78,12 +79,16 @@ def hook(spawner: Any) -> None:
         spawner.log = _UserPrefixedLogger(spawner.log, spawner.user.name)
     spawner.log.info("In main hook function")
     spawner.start_timeout = 60 * 5
-    # TODO - figure out why spawner configs are none sometimes
-    # is it meta failing? is hook being called before get_notebook_options?
-    has_configs = hasattr(spawner, 'configs')
-    if not has_configs:
-        spawner.log.info("spawner.configs not set in hook function, trying to fetch")
-        spawner.configs = get_tenant_configs_for_user(spawner)
+    load_spawner_configs(spawner)
+    run_deployment_hooks(spawner)
+
+
+def load_spawner_configs(spawner: Any) -> None:
+    """Populate spawner.ldap_groups, spawner.configs, and spawner.user_configs."""
+    # Always refetch: the options form (get_notebook_options) is skipped on
+    # some spawn paths, e.g. relaunching after a failed spawn.
+    spawner.ldap_groups = get_user_ldap_groups(spawner)
+    spawner.configs = get_tenant_configs_for_user(spawner)
     # Adding this just in case it's not set. User configs can be []
     if not hasattr(spawner, 'user_configs'):
         spawner.user_configs = []
@@ -91,6 +96,9 @@ def hook(spawner: Any) -> None:
     spawner.log.info(f"👽 user configs 👽 {spawner.user_configs}")
     spawner.log.info(f"😱 user options (from form) 😱 {spawner.user_options}")
 
+
+def run_deployment_hooks(spawner: Any) -> None:
+    """Run the setup steps registered in DEPLOYMENT_HOOKS."""
     for hook_name in DEPLOYMENT_HOOKS.get(DEPLOYMENT_TARGET, []):
         globals()[hook_name](spawner)
 
@@ -164,9 +172,13 @@ def retrieve_full_ldap_account(spawner: Any) -> None:
 
 def get_user_ldap_groups(spawner: Any) -> list:
     """
-    Retrieve user data from LDAP
+    Retrieve user data from LDAP.
     """
     ldap_groups = []
+
+    if DEPLOYMENT_TARGET == 'training':
+        return ldap_groups
+
     try:
         response = search_ldap(
             spawner=spawner,
@@ -187,7 +199,7 @@ def is_user_allowed(spawner: Any) -> None:
     A user is allowed if they have any allocation.
     
     Check response from LDAP to check for any allocation
-    Should already have been caught, but double checking doesn't hurt
+    Should already have been caught, but double checking doesn't hurt.
     """
     if DEPLOYMENT_TARGET == 'training':
         return
@@ -339,9 +351,7 @@ def get_tapis_access_data(spawner: Any) -> None:
         spawner.access_token = data[0]["token"]
         decoded_data = {}
         try:
-            decoded_data = jwt.decode(
-                data[0]["token"], options={"verify_signature": False}
-            )
+            decoded_data = key_decode.decode_token(data[0]["token"])
         except Exception as e:
             spawner.log.error(f"Error decoding access token: {e}")
 

@@ -10,6 +10,7 @@ import urllib
 import base64
 import jwt
 
+import key_decode
 from jupyterhub.auth import LocalAuthenticator
 from kubernetes import client
 from tornado import gen, web
@@ -89,7 +90,7 @@ class TapisOAuthenticator(OAuthenticator):
         refresh_token = resp_json["result"]["refresh_token"]["refresh_token"]
         expires_in = resp_json["result"]["access_token"]["expires_in"]
         expires_at = resp_json["result"]["access_token"]["expires_at"]
-        data = jwt.decode(access_token, options={"verify_signature": False})
+        data = key_decode.decode_token(access_token)
         username = data["tapis/username"].lower()
         created_at = time.time()
 
@@ -101,7 +102,7 @@ class TapisOAuthenticator(OAuthenticator):
 
     def ensure_token_dir(self, username):
         try:
-            os.makedirs(get_user_token_dir(username))
+            os.makedirs(get_user_token_dir(username), exist_ok=True)
         except OSError as e:
             self.log.info(
                 f"Got error trying to make token dir: {get_user_token_dir(username)} exception: {e}"

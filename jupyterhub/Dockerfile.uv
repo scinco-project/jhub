@@ -17,6 +17,7 @@ RUN uv pip install --reinstall tapipy certifi
 RUN uv pip install ldap3
 RUN uv pip install jupyter-collaboration
 RUN uv pip install tenacity
+RUN uv pip install "key-decode @ git+https://github.com/tapis-project/key-decode@3f5b8e5"
 
 
 # COPY requirements.txt /home/requirements.txt
