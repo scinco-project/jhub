@@ -88,7 +88,7 @@ def load_spawner_configs(spawner: Any) -> None:
     # Always refetch: the options form (get_notebook_options) is skipped on
     # some spawn paths, e.g. relaunching after a failed spawn.
     spawner.ldap_groups = get_user_ldap_groups(spawner)
-    spawner.configs = get_tenant_configs_for_user(spawner)
+    spawner.configs = get_tenant_configs(restricted=is_user_restricted(spawner))
     # Adding this just in case it's not set. User configs can be []
     if not hasattr(spawner, 'user_configs'):
         spawner.user_configs = []
@@ -261,14 +261,6 @@ def apply_training_uid_gid(spawner: Any) -> None:
     spawner.gid = 100
 
 
-def get_tenant_configs_for_user(spawner: Any) -> dict:
-    """
-    Fetch tenant configs, using the restricted configs for restricted users.
-    Expects spawner.ldap_groups to be set.
-    """
-    return get_tenant_configs(restricted=is_user_restricted(spawner))
-
-
 async def get_notebook_options(spawner: Any) -> str | None:
     """Determine which images should be shown to the user to select."""
     spawner.log.info("Inside the get_notebook_options function")
@@ -276,7 +268,7 @@ async def get_notebook_options(spawner: Any) -> str | None:
     spawner.ldap_groups = get_user_ldap_groups(spawner)
     is_user_allowed(spawner)
 
-    spawner.configs = get_tenant_configs_for_user(spawner)
+    spawner.configs = get_tenant_configs(restricted=is_user_restricted(spawner))
 
     spawner.log.info(f"spawner configs: {spawner.configs}")
     spawner.user_configs = get_user_configs(spawner.user.name) or []
