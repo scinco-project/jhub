@@ -262,14 +262,10 @@ def apply_training_uid_gid(spawner: Any) -> None:
 
 
 def get_tenant_configs_for_user(spawner: Any) -> dict:
-    """TACC-only: fetch tenant configs, respecting the restricted-allocation
-    override. Other deployments always get the unrestricted configs."""
-    # This will be called if the flow doesn't have a configs object, so blocking
-    # this from checking for the training flow
-    # Allowing the DS flow to go through so we can still catch restricted users
-    # that should not be on the DS JHub
-    if DEPLOYMENT_TARGET == 'training':
-        return get_tenant_configs()
+    """
+    Fetch tenant configs, using the restricted configs for restricted users.
+    Expects spawner.ldap_groups to be set.
+    """
     return get_tenant_configs(restricted=is_user_restricted(spawner))
 
 
