@@ -587,6 +587,8 @@ def get_ds_projects(spawner: Any) -> None:
     spawner.host_projects_root_dir = spawner.configs.get("host_projects_root_dir")
     spawner.container_projects_root_dir = spawner.configs.get("container_projects_root_dir")
     spawner.network_storage = spawner.configs.get("network_storage")
+    spawner.write_uuid = spawner.configs.get("write_uuid")
+    spawner.write_path = spawner.configs.get("write_path")
 
     if not spawner.host_projects_root_dir or not spawner.container_projects_root_dir:
         spawner.log.info(f"No host/container projects root dir configured: {spawner.configs}")
@@ -628,9 +630,11 @@ def get_ds_projects(spawner: Any) -> None:
         mount_path = f"{spawner.container_projects_root_dir}/{project_id}"
         path = f"{spawner.host_projects_root_dir}/{uuid}"
 
-        if uuid == "7997906542076432871-242ac11c-0001-012":
-            path = "/corral/main/projects/NHERI/community"
-            server = "129.114.52.166"
+        write_uuid = spawner.write_uuid
+        write_path = spawner.write_path
+        if uuid == write_uuid:
+            path = write_path
+            server = server
 
         spawner.volumes.append({
             "name": f"project-{safe_string(uuid).lower()}",
