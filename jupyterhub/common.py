@@ -220,15 +220,13 @@ def save_token(
 
 # String utilities
 
-def parse_bool(value: Any) -> bool | None:
+def parse_bool(value: Any) -> bool:
     """Parse a config boolean."""
-    try:
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, str) and value.strip().lower() in ("true", "false"):
-            return value.strip().lower() == "true"
-    except Exception:
-        raise Exception(f"Exception parsing value: {value}")
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.strip().lower() in ("true", "false"):
+        return value.strip().lower() == "true"
+    return False
 
 
 def safe_string(to_escape: str, safe: set[str] = set(), escape_char: str = "-") -> str:
