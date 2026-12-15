@@ -19,7 +19,7 @@ from tornado.httpclient import HTTPRequest, AsyncHTTPClient
 from tornado.httputil import url_concat
 from traitlets import Set
 
-from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir
+from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir, parse_bool
 from .oauth2 import OAuthLoginHandler, OAuthenticator
 
 CONFIGS = get_tenant_configs()
@@ -79,7 +79,7 @@ class TapisOAuthenticator(OAuthenticator):
         req = HTTPRequest(
             url,
             method="POST",
-            validate_cert=eval(CONFIGS.get("oauth_validate_cert")),
+            validate_cert=parse_bool(CONFIGS.get("oauth_validate_cert")),
             body=json.dumps(params),
             headers=headers,
         )
@@ -90,7 +90,11 @@ class TapisOAuthenticator(OAuthenticator):
         refresh_token = resp_json["result"]["refresh_token"]["refresh_token"]
         expires_in = resp_json["result"]["access_token"]["expires_in"]
         expires_at = resp_json["result"]["access_token"]["expires_at"]
-        data = key_decode.decode_token(access_token)
+        try:
+            data = key_decode.decode_token(access_token, tenant_id=TENANT)
+        except (jwt.InvalidTokenError, key_decode.TenantLookupError) as e:
+            self.log.error(f"Could not verify access token against tenant {TENANT}: {e}")
+            raise web.HTTPError(403, "could not verify access token")
         username = data["tapis/username"].lower()
         created_at = time.time()
 
@@ -121,7 +125,7 @@ class TapisOAuthenticator(OAuthenticator):
                 "api_key": CONFIGS.get("tapis_client_id"),
                 "api_secret": CONFIGS.get("tapis_client_secret"),
                 "api_server": CONFIGS.get("tapis_base_url").rstrip("/"),
-                "verify": eval(CONFIGS.get("oauth_validate_cert")),
+                "verify": parse_bool(CONFIGS.get("oauth_validate_cert")),
             }
         ]
         with open(os.path.join(get_user_token_dir(username), ".tapipy"), "w") as f:
