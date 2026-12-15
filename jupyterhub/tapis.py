@@ -10,6 +10,7 @@ import urllib
 import base64
 import jwt
 
+import key_decode
 from jupyterhub.auth import LocalAuthenticator
 from kubernetes import client
 from tornado import gen, web
@@ -18,7 +19,7 @@ from tornado.httpclient import HTTPRequest, AsyncHTTPClient
 from tornado.httputil import url_concat
 from traitlets import Set
 
-from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir, elapsed_ms
+from jupyterhub.common import TENANT, INSTANCE, get_tenant_configs, safe_string, get_user_token_dir, parse_bool, elapsed_ms
 from .oauth2 import OAuthCallbackHandler, OAuthLoginHandler, OAuthenticator
 
 CONFIGS = get_tenant_configs()
@@ -94,7 +95,7 @@ class TapisOAuthenticator(OAuthenticator):
         req = HTTPRequest(
             url,
             method="POST",
-            validate_cert=eval(CONFIGS.get("oauth_validate_cert")),
+            validate_cert=parse_bool(CONFIGS.get("oauth_validate_cert")),
             body=json.dumps(params),
             headers=headers,
         )
@@ -108,7 +109,11 @@ class TapisOAuthenticator(OAuthenticator):
         refresh_token = resp_json["result"]["refresh_token"]["refresh_token"]
         expires_in = resp_json["result"]["access_token"]["expires_in"]
         expires_at = resp_json["result"]["access_token"]["expires_at"]
-        data = jwt.decode(access_token, options={"verify_signature": False})
+        try:
+            data = key_decode.decode_token(access_token, tenant_id=TENANT)
+        except (jwt.InvalidTokenError, key_decode.TenantLookupError) as e:
+            self.log.error(f"Could not verify access token against tenant {TENANT}: {e}")
+            raise web.HTTPError(403, "could not verify access token")
         username = data["tapis/username"].lower()
         created_at = time.time()
         self.log.info(f"Token exchange completed for user={username}")
@@ -122,7 +127,7 @@ class TapisOAuthenticator(OAuthenticator):
 
     def ensure_token_dir(self, username):
         try:
-            os.makedirs(get_user_token_dir(username))
+            os.makedirs(get_user_token_dir(username), exist_ok=True)
         except OSError as e:
             self.log.info(
                 f"Got error trying to make token dir: {get_user_token_dir(username)} exception: {e}"
@@ -141,7 +146,7 @@ class TapisOAuthenticator(OAuthenticator):
                 "api_key": CONFIGS.get("tapis_client_id"),
                 "api_secret": CONFIGS.get("tapis_client_secret"),
                 "api_server": CONFIGS.get("tapis_base_url").rstrip("/"),
-                "verify": eval(CONFIGS.get("oauth_validate_cert")),
+                "verify": parse_bool(CONFIGS.get("oauth_validate_cert")),
             }
         ]
         with open(os.path.join(get_user_token_dir(username), ".tapipy"), "w") as f:

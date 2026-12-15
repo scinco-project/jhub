@@ -5,6 +5,7 @@ import re
 import time
 from typing import Any
 
+import key_decode
 import certifi
 import humanfriendly
 import jwt
@@ -22,6 +23,7 @@ from .common import (
     get_tenant_configs,
     get_user_configs,
     jupyter_home,
+    parse_bool,
     refresh_access_token,
     safe_string,
     save_token,
@@ -79,16 +81,26 @@ def hook(spawner: Any) -> None:
         spawner.log = _UserPrefixedLogger(spawner.log, spawner.user.name)
     spawner.log.info("In main hook function")
     spawner.start_timeout = 60 * 5
-    # TODO - figure out why spawner configs are none sometimes
-    # is it meta failing? is hook being called before get_notebook_options?
-    has_configs = hasattr(spawner, 'configs')
-    if not has_configs:
-        spawner.log.info("spawner.configs not set in hook function, trying to fetch")
-        spawner.configs = get_tenant_configs_for_user(spawner)
+    load_spawner_configs(spawner)
+    run_deployment_hooks(spawner)
+
+
+def load_spawner_configs(spawner: Any) -> None:
+    """Populate spawner.ldap_groups, spawner.configs, and spawner.user_configs."""
+    # Always refetch: the options form (get_notebook_options) is skipped on
+    # some spawn paths, e.g. relaunching after a failed spawn.
+    spawner.ldap_groups = get_user_ldap_groups(spawner)
+    spawner.configs = get_tenant_configs(restricted=is_user_restricted(spawner))
+    # Adding this just in case it's not set. User configs can be []
+    if not hasattr(spawner, 'user_configs'):
+        spawner.user_configs = []
     spawner.log.info(f"👻 tenant configs 👻 {spawner.configs}")
     spawner.log.info(f"👽 user configs 👽 {spawner.user_configs}")
     spawner.log.info(f"😱 user options (from form) 😱 {spawner.user_options}")
 
+
+def run_deployment_hooks(spawner: Any) -> None:
+    """Run the setup steps registered in DEPLOYMENT_HOOKS."""
     for hook_name in DEPLOYMENT_HOOKS.get(DEPLOYMENT_TARGET, []):
         globals()[hook_name](spawner)
 
@@ -168,9 +180,13 @@ def retrieve_full_ldap_account(spawner: Any) -> None:
 
 def get_user_ldap_groups(spawner: Any) -> list:
     """
-    Retrieve user data from LDAP
+    Retrieve user data from LDAP.
     """
     ldap_groups = []
+
+    if DEPLOYMENT_TARGET == 'training':
+        return ldap_groups
+
     try:
         response = search_ldap(
             spawner=spawner,
@@ -191,8 +207,10 @@ def is_user_allowed(spawner: Any) -> None:
     A user is allowed if they have any allocation.
     
     Check response from LDAP to check for any allocation
-    Should already have been caught, but double checking doesn't hurt
+    Should already have been caught, but double checking doesn't hurt.
     """
+    if DEPLOYMENT_TARGET == 'training':
+        return
     user = spawner.user.name
     spawner.log.info(f"Check if user has any allocation: {user}")
     if not len(spawner.ldap_groups) > 0:
@@ -251,12 +269,6 @@ def apply_training_uid_gid(spawner: Any) -> None:
     spawner.gid = 100
 
 
-def get_tenant_configs_for_user(spawner: Any) -> dict:
-    """TACC-only: fetch tenant configs, respecting the restricted-allocation
-    override. Other deployments always get the unrestricted configs."""
-    return get_tenant_configs(restricted=is_user_restricted(spawner), username=spawner.user.name)
-
-
 async def get_notebook_options(spawner: Any) -> str | None:
     """Determine which images should be shown to the user to select."""
     spawner.log.info("Inside the get_notebook_options function")
@@ -264,7 +276,7 @@ async def get_notebook_options(spawner: Any) -> str | None:
     spawner.ldap_groups = get_user_ldap_groups(spawner)
     is_user_allowed(spawner)
 
-    spawner.configs = get_tenant_configs_for_user(spawner)
+    spawner.configs = get_tenant_configs(restricted=is_user_restricted(spawner))
 
     spawner.log.info(f"spawner configs: {spawner.configs}")
     spawner.user_configs = get_user_configs(spawner.user.name) or []
@@ -334,10 +346,10 @@ def get_tapis_access_data(spawner: Any) -> None:
     try:
         spawner.access_token = data[0]["token"]
         decoded_data = {}
+        # An expired token will fail, so we have to decode unverified
+        # Also, nothing here is trusted, so unverified decodes are okay
         try:
-            decoded_data = jwt.decode(
-                data[0]["token"], options={"verify_signature": False}
-            )
+            decoded_data = key_decode.decode_unverified(data[0]["token"])
         except Exception as e:
             spawner.log.error(f"Error decoding access token: {e}")
 
@@ -349,7 +361,6 @@ def get_tapis_access_data(spawner: Any) -> None:
             refresh_data = refresh_access_token(
                 data[0]["refresh_token"], spawner.user.name
             )
-            spawner.log.info(f"Data retrieved from refreshing: {refresh_data}")
 
         if refresh_data:
             spawner.log.info(
@@ -365,19 +376,28 @@ def get_tapis_access_data(spawner: Any) -> None:
             )
             spawner.access_token = refresh_data["access_token"]
             spawner.refresh_token = refresh_data["refresh_token"]
+            try:
+                decoded_data = key_decode.decode_unverified(spawner.access_token)
+            except Exception as e:
+                spawner.log.error(f"Error decoding refreshed access token: {e}")
+                decoded_data = {}
         else:
             spawner.refresh_token = data[0]["refresh_token"]
 
         spawner.url = data[0]["api_server"]
 
+        try:
+            refresh_claims = key_decode.decode_unverified(spawner.refresh_token)
+        except Exception as e:
+            spawner.log.error(f"Error decoding refresh token: {e}")
+            refresh_claims = {}
         spawner.log.info(
-            f"access token: {spawner.access_token}, refresh token: {spawner.refresh_token}, url: {spawner.url}"
+            f"access token jti: {decoded_data.get('jti', '')}, "
+            f"refresh token jti: {refresh_claims.get('jti', '')}, url: {spawner.url}"
         )
 
-    except (TypeError, KeyError):
-        spawner.log.warning(
-            f"token file did not have an access token and/or an api_server. data: {data}"
-        )
+    except Exception as e:
+        spawner.log.warning(f"errow with token file: {token_file}: {e}")
         return None
 
 
@@ -533,7 +553,7 @@ def get_mounts(spawner: Any) -> None:
                 r"([^a-z0-9-\s]+?)", "", item["mountPath"].split("/")[-1].lower()
             )
 
-            vol = {"path": path, "readOnly": eval(item["readOnly"])}
+            vol = {"path": path, "readOnly": parse_bool(item["readOnly"])}
             if item["type"] == "nfs":
                 vol["server"] = item["server"]
 
